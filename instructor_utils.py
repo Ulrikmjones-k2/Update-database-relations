@@ -14,36 +14,51 @@ def extract_instructors(coursedate_data, db_id):
                     'coursedate_id': getattr(coursedate, 'coursedate_id', None),
                     'instructor_email': instructor.email,
                     'instructor_name': getattr(instructor, 'name', getattr(instructor, 'title', 'Unknown')),
-                    'instructor_id': getattr(instructor, 'id', None),
+                    'instructor_id': getattr(instructor, 'instructor_id', None),
                     'instructor_phone': getattr(instructor, 'phone', None),
                     'instructor_position': getattr(instructor, 'position', None)
                 })
     return instructors
 
-def find_instructor_in_database(instructor, db):
-    """Find instructor in database and add relation"""
-    email = instructor['instructor_email']
-    sql = """
-        SELECT id FROM instructors
-        WHERE email = ?
-    """
+def batch_process_instructors(instructors_list, db):
+    """Process multiple instructors in batches to minimize database calls"""
+    if not instructors_list:
+        return
+    
+    # Get all unique emails
+    emails = list(set(instructor['instructor_email'] for instructor in instructors_list))
+    
     try:
         with db.get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute(sql, (email,))
-            result = cursor.fetchone()
-            if result:
-                print(f"   ✅ Found instructor in database: {result[0]}")
-                print(f"      Adding instructor and course relation into instructor_coursedates...")
-                sql = """
-                    INSERT INTO instructor_coursedates (instructor_id, coursedate_id)
-                    VALUES (?, ?)
-                """
-                with db.get_connection() as conn2:
-                    cursor2 = conn2.cursor()
-                    cursor2.execute(sql, (result[0], instructor['coursedate_db_id']))
-                    print(f"      ✅ Instructor and course relation added")
-            else:
-                print(f"   ⚠️  Instructor not found in database")
+            
+            # Bulk lookup all instructors
+            placeholders = ','.join('?' * len(emails))
+            cursor.execute(f"SELECT instructor_id, email FROM instructors WHERE email IN ({placeholders})", emails)
+            email_to_id = {row[1]: row[0] for row in cursor.fetchall()}
+            
+            # Prepare batch inserts
+            relations_to_insert = []
+            found_count = 0
+            
+            for instructor in instructors_list:
+                email = instructor['instructor_email']
+                if email in email_to_id:
+                    relations_to_insert.append((email_to_id[email], instructor['coursedate_db_id']))
+                    found_count += 1
+                    print(f"   ✅ Found instructor: {email}")
+                else:
+                    print(f"   ⚠️  Instructor not found: {email}")
+            
+            # Batch insert relations
+            if relations_to_insert:
+                cursor.executemany(
+                    "INSERT INTO instructor_coursedates (instructor_id, coursedate_id) VALUES (?, ?)",
+                    relations_to_insert
+                )
+                print(f"   ✅ Added {len(relations_to_insert)} instructor-course relations")
+            
+            print(f"   📊 Processed {len(instructors_list)} instructors, found {found_count} in database")
+            
     except Exception as e:
-        print(f"   ❌ Error finding instructor in database: {e}")
+        print(f"   ❌ Error in batch processing: {e}")

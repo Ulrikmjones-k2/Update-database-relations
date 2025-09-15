@@ -22,8 +22,6 @@ class DatabaseConnection:
             conn_string = os.environ.get("AZURE_SQL_PROD_CONNECTION_STRING")
         else:
             conn_string = os.environ.get("AZURE_SQL_TEST_CONNECTION_STRING")
-        if self.verbose:
-            print(f"Connection string for {environment} environment: {conn_string}")
         if not conn_string:
             raise ValueError(f"No connection string found for environment: {environment}")
         return conn_string
